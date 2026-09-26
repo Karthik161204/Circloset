@@ -5,3 +5,5 @@ data/
 Thumbs.db
 *.log
 .vscode/
+coverage/
+.nyc_output/
