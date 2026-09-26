@@ -7,3 +7,5 @@ Thumbs.db
 .vscode/
 coverage/
 .nyc_output/
+*.sqlite
+*.db-journal
