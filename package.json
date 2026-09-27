@@ -16,5 +16,6 @@
     "nodejs",
     "sqlite"
   ],
-  "license": "MIT"
+  "license": "MIT",
+  "author": "Karthik161204"
 }
