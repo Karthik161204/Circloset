@@ -17,5 +17,9 @@
     "sqlite"
   ],
   "license": "MIT",
-  "author": "Karthik161204"
+  "author": "Karthik161204",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Karthik161204/Circloset.git"
+  }
 }
