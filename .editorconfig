@@ -10,3 +10,6 @@ indent_size = 2
 
 [*.md]
 trim_trailing_whitespace = false
+
+[*.sql]
+indent_size = 2
