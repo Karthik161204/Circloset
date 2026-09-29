@@ -7,6 +7,9 @@
     "start": "node server.js",
     "test": "node --test tests/api.test.js"
   },
+  "engines": {
+    "node": ">=22.5.0"
+  },
   "keywords": [
     "clothing-rental",
     "circular-fashion",

@@ -3,7 +3,7 @@
 Hyperlocal clothing-sharing and rental prototype (Chennai pilot).
 
 ## Run locally
-Requires Node.js 16+ (no `npm install` needed). Copy `.env.example` to `.env` to customize environment variables if needed.
+Requires Node.js 22.5+ (uses built-in `node:sqlite`, no `npm install` needed). Copy `.env.example` to `.env` to customize environment variables if needed.
 
     cd circloset
     npm start
