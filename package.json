@@ -2,9 +2,16 @@
   "name": "circloset",
   "version": "1.0.0",
   "description": "CIRCLOSET - hyperlocal clothing sharing and rental network. Wear More. Buy Less.",
+  "main": "server.js",
   "scripts": {
     "start": "node server.js",
     "test": "node --test tests/api.test.js"
   },
+  "keywords": [
+    "clothing-rental",
+    "circular-fashion",
+    "nodejs",
+    "sqlite"
+  ],
   "license": "MIT"
 }
