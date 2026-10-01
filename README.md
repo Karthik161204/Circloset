@@ -29,6 +29,12 @@ Or simply double-click `public/index.html` — it also works without a server.
 - db/                – database schema and migrations
 - tests/             – end-to-end API and concurrency tests
 
+## Environment Variables
+- `PORT` – HTTP server port (default `3000`)
+- `DATABASE_URL` – optional PostgreSQL connection string
+- `PAYMENT_PROVIDER` – payment gateway mode (`demo` by default)
+- `SESSION_SECRET` – signing secret for session tokens
+
 ## Notes
 Data is saved in your browser (localStorage). Payments, auth and location are mocked.
 Reset anytime from Profile -> Reset demo data.
