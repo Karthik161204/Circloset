@@ -34,6 +34,7 @@ Or simply double-click `public/index.html` — it also works without a server.
 - `DATABASE_URL` – optional PostgreSQL connection string
 - `PAYMENT_PROVIDER` – payment gateway mode (`demo` by default)
 - `SESSION_SECRET` – signing secret for session tokens
+- `COOKIE_SECURE` – set `true` behind HTTPS in production (`false` locally)
 
 ## Notes
 Data is saved in your browser (localStorage). Payments, auth and location are mocked.
