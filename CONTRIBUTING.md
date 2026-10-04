@@ -1,0 +1,6 @@
+# Contributing to CIRCLOSET
+
+1. Ensure Node.js 22.5+ is installed.
+2. Start the local server with `npm start`.
+3. Run the API & concurrency test suite with `npm test`.
+4. Keep changes focused and verify all tests pass before pushing.
