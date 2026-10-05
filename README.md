@@ -3,10 +3,14 @@
 Hyperlocal clothing-sharing and rental prototype (Chennai pilot).
 
 ## Run locally
-Requires Node.js 16+ (no `npm install` needed).
+Requires Node.js 16+ (no `npm install` needed). Copy `.env.example` to `.env` to customize environment variables if needed.
 
     cd circloset
     npm start
+
+Run the API test suite:
+
+    npm test
 
 Open http://localhost:3000
 
@@ -20,7 +24,10 @@ Or simply double-click `public/index.html` — it also works without a server.
 - public/index.html  – page shell
 - public/styles.css  – theme and responsive layout
 - public/app.js      – app logic, demo data, matching engine, booking, dashboards
-- server.js          – tiny static server
+- server.js          – HTTP server and API entrypoint
+- src/               – backend services and routes
+- db/                – database schema and migrations
+- tests/             – end-to-end API and concurrency tests
 
 ## Notes
 Data is saved in your browser (localStorage). Payments, auth and location are mocked.
