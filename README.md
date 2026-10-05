@@ -40,5 +40,8 @@ Or simply double-click `public/index.html` — it also works without a server.
 Data is saved in your browser (localStorage). Payments, auth and location are mocked.
 Reset anytime from Profile -> Reset demo data.
 
+## Contributing
+See [CONTRIBUTING.md](CONTRIBUTING.md) for local setup and testing guidelines.
+
 ## License
 Licensed under the [MIT License](LICENSE).
