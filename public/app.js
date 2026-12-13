@@ -203,37 +203,7 @@ function render(keepScroll = false) {
 
     <main id="main-content" class="container">
       ${pageHtml}
-    </main>
-
-    <footer class="site-footer">
-      <div class="footer-inner">
-        <div>
-          <div class="logo" onclick="go('home')"><span class="logo-mark">C</span> CIRCLOSET</div>
-          <p class="mu" style="margin-top:8px">${esc(t('tagline'))}<br>Chennai's hyperlocal clothing-sharing & circular fashion marketplace.</p>
-        </div>
-        <div>
-          <b>Marketplace</b>
-          <div class="footer-links">
-            <button onclick="go('explore')">Explore Outfits</button>
-            <button onclick="go('find')">Smart Occasion Matcher</button>
-            <button onclick="switchMode('lend')">Start Lending</button>
-          </div>
-        </div>
-        <div>
-          <b>Community &amp; Impact</b>
-          <div class="footer-links">
-            <button onclick="go('community')">Community Feed</button>
-            <button onclick="go('impact')">Circular Fashion Impact</button>
-            <button onclick="go('how')">How CIRCLOSET Works</button>
-            <button onclick="go('about')">About</button>
-          </div>
-        </div>
-        <div>
-          <b>Contact (Chennai Pilot)</b>
-          <p class="mu" style="margin-top:8px">help@circloset.in<br>Velachery · Anna Nagar · Adyar · T. Nagar<br>© 2026 CIRCLOSET Prototype</p>
-        </div>
-      </div>
-    </footer>`;
+    </main>`;
 
   if (r === 'explore') grid();
   if (r === 'list' && $('#sg')) sugPrice();
