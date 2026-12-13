@@ -33,57 +33,45 @@ function loginPg() {
     </div>`;
 }
 
-function doRegister() {
+async function doRegister() {
   const name = ($('#rg-name')?.value || '').trim();
   const e = ($('#em')?.value || '').trim().toLowerCase();
   const p = $('#pw')?.value || '';
   const area = $('#rg-area')?.value || 'Velachery';
   if (name.length < 2) { $('#le').textContent = 'Please enter your full name.'; return; }
   if (!/^\S+@\S+\.\S+$/.test(e)) { $('#le').textContent = 'Please enter a valid email address.'; return; }
-  if (p.length < 4) { $('#le').textContent = 'Password must be at least 4 characters.'; return; }
-  if (S.users.some(u => u.email.toLowerCase() === e)) { $('#le').textContent = 'An account with this email already exists.'; return; }
-  const id = 'u-' + Date.now();
-  const newUser = {
-    id, name, email: e, pass: p, role: 'Both', area, v: 1, ret: 98, suspended: false, plus: 0,
-    refCode: name.slice(0, 4).toUpperCase().replace(/[^A-Z]/g, 'U') + '-CC',
-    credits: 0, meas: { prefSize: 'M', chest: 92, waist: 76, hip: 98, height: 165 }, joined: iso(0)
-  };
-  S.users.push(newUser);
-  S.user = 'me';
-  S.mode = 'rent';
-  S.me = Object.assign({}, newUser);
-  T.regMode = false;
-  S.route = T.nextRoute || 'home';
-  T.nextRoute = null;
-  save();
-  toast('Account created! Welcome, ' + name);
-  render();
+  if (p.length < 6) { $('#le').textContent = 'Password must be at least 6 characters.'; return; }
+  try {
+    const res = await apiFetch('/api/auth/register', { method: 'POST', body: { name, email: e, password: p, area } });
+    _csrfToken = res.csrfToken;
+    S.user = 'me';
+    S.mode = 'rent';
+    T.regMode = false;
+    await hydrateFromServer(false);
+    go(T.nextRoute || 'home');
+    T.nextRoute = null;
+    toast('Account created! Welcome, ' + name);
+  } catch (err) {
+    $('#le').textContent = err.message;
+  }
 }
 
-function doLogin() {
+async function doLogin() {
   const e = ($('#em')?.value || '').trim().toLowerCase();
   const p = $('#pw')?.value || '';
   if (!/^\S+@\S+\.\S+$/.test(e)) { $('#le').textContent = 'Please enter a valid email address.'; return; }
-  const u = S.users.find(x => x.email && x.email.toLowerCase() === e && x.pass === p);
-  if (!u) { $('#le').textContent = 'Incorrect email or password.'; return; }
-  if (u.suspended) { $('#le').textContent = 'This account has been suspended by Admin.'; return; }
-  if (u.id === 'admin') {
-    S.user = 'admin';
-    S.route = 'admin';
-  } else {
-    S.user = 'me';
-    S.mode = S.mode || 'rent';
-    S.me = Object.assign(S.me, {
-      id: u.id, name: u.name, email: u.email, area: u.area || 'Velachery',
-      plus: u.plus || 0, refCode: u.refCode || 'MEMBER-CC', credits: u.credits || 0,
-      meas: u.meas || S.me.meas
-    });
-    S.route = T.nextRoute || 'home';
+  try {
+    const res = await apiFetch('/api/auth/login', { method: 'POST', body: { email: e, password: p } });
+    _csrfToken = res.csrfToken;
+    S.user = res.user.role === 'Admin' ? 'admin' : 'me';
+    S.mode = 'rent';
+    await hydrateFromServer(false);
+    go(res.user.role === 'Admin' ? 'admin' : (T.nextRoute || 'home'));
     T.nextRoute = null;
+    toast('Welcome back, ' + res.user.name);
+  } catch (err) {
+    $('#le').textContent = err.message;
   }
-  save();
-  toast('Welcome back, ' + (S.user === 'admin' ? 'Admin' : S.me.name));
-  render();
 }
 
 function calcCost(it, days, ful, useCredits = false) {
@@ -104,7 +92,7 @@ function startCo(id) {
   }
   const sl = S.sel[id] || { s: S.q.start, d: S.q.days };
   if (!avail(it, sl.s, addd(sl.s, sl.d - 1))) { toast('Selected dates are no longer available'); return; }
-  T.co = { id, ful: 'pickup', ag: false, fail: false, useCredits: false, err: '' };
+  T.co = { id, ful: 'pickup', slot: '10:00 AM - 12:00 PM', ag: false, fail: false, idemKey: 'bk-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7), err: '' };
   go('checkout', id);
 }
 
@@ -113,11 +101,12 @@ function checkout() {
   if (!c) { go('explore'); return ''; }
   const it = S.items.find(i => i.id == c.id);
   const sl = S.sel[c.id] || { s: S.q.start, d: S.q.days };
-  const k = calcCost(it, sl.d, c.ful, c.useCredits);
+  const k = calcCost(it, sl.d, c.ful, false);
   const e = addd(sl.s, sl.d - 1);
+  const cfg = S.cfg || {};
   return `
     ${stepper(3)}
-    <h2>Checkout</h2>
+    <h2>Checkout &amp; Policy Review</h2>
     <div class="g2" style="align-items:start">
       <div>
         <div class="card mb">
@@ -126,19 +115,29 @@ function checkout() {
             <label style="font-weight:500"><input type="radio" name="fu" ${c.ful === 'pickup' ? 'checked' : ''} onchange="T.co.ful='pickup';render(1)"> Public Meetup Point (${esc(PICK[it.area] || it.area)}) — Free</label>
             <label style="font-weight:500"><input type="radio" name="fu" ${c.ful === 'delivery' ? 'checked' : ''} onchange="T.co.ful='delivery';render(1)"> Doorstep Delivery — ${S.me.plus ? '<b>Free with Plus</b>' : fmt(S.cfg.del)}</label>
           </div>
+          <div style="margin-top:12px">
+            <label for="pk-slot">Preferred Handover Time Slot</label>
+            <select id="pk-slot" onchange="T.co.slot=this.value">
+              ${['10:00 AM - 12:00 PM', '12:00 PM - 3:00 PM', '4:00 PM - 7:00 PM'].map(s => `<option ${c.slot === s ? 'selected' : ''}>${s}</option>`).join('')}
+            </select>
+          </div>
         </div>
-        ${(S.me.credits || 0) > 0 ? `
-          <div class="card mb">
-            <h3>Referral Credits</h3>
-            <label style="font-weight:500;margin-top:6px"><input type="checkbox" ${c.useCredits ? 'checked' : ''} onchange="T.co.useCredits=this.checked;render(1)"> Redeem ${fmt(S.me.credits)} CIRCLOSET credits</label>
-          </div>` : ''}
         <div class="card mb">
-          <h3>Payment (Prototype Simulation)</h3>
-          <p class="mu mb">No real card or UPI transaction occurs in this demo.</p>
-          <select id="pm" aria-label="Payment method"><option>UPI</option><option>Debit / Credit Card</option><option>Net Banking</option></select>
-          <label style="font-weight:500;margin-top:12px"><input type="checkbox" ${c.fail ? 'checked' : ''} onchange="T.co.fail=this.checked"> Demo: simulate payment failure</label>
+          <h3>Cancellation &amp; Late-Return Policy</h3>
+          <ul class="mu" style="padding-left:18px;margin-top:8px;display:grid;gap:4px">
+            <li>Free cancellation up to <b>${cfg.cancellationWindowHours || 24} hours</b> before rental start.</li>
+            <li>Late cancellations incur a <b>${cfg.lateCancellationFeePct || 20}%</b> fee on rental amount.</li>
+            <li>Late returns incur <b>${cfg.lateReturnFeePerDayPct || 100}%</b> of daily rent per overdue day, deducted from the security deposit.</li>
+            <li>${cfg.cleaningBufferDays || 1}-day cleaning buffer is automatically enforced between rentals.</li>
+          </ul>
         </div>
-        <label style="font-weight:500"><input type="checkbox" id="ag" ${c.ag ? 'checked' : ''} onchange="T.co.ag=this.checked"> I agree to the digital rental agreement, return deadline (${df(e)}, 8:00 PM) and damage policy.</label>
+        <div class="card mb">
+          <h3>Demo Payment Mode</h3>
+          <p class="mu mb">Live payment gateway keys are not configured. No real card or UPI charge occurs.</p>
+          <select id="pm" aria-label="Payment method"><option>UPI</option><option>Debit / Credit Card</option><option>Net Banking</option></select>
+          <label style="font-weight:500;margin-top:12px"><input type="checkbox" ${c.fail ? 'checked' : ''} onchange="T.co.fail=this.checked"> Simulate payment failure</label>
+        </div>
+        <label style="font-weight:500"><input type="checkbox" id="ag" ${c.ag ? 'checked' : ''} onchange="T.co.ag=this.checked"> I agree to the rental agreement, return deadline (${df(e)}, 8:00 PM), and cancellation/late-return policies.</label>
         <div class="err" id="ce">${esc(c.err)}</div>
       </div>
 
@@ -151,46 +150,39 @@ function checkout() {
           <tr><td>Rental (${fmt(it.p)} × ${sl.d})</td><td align="right">${fmt(k.rent)}</td></tr>
           <tr><td>Platform fee (${k.rate}%)</td><td align="right">${fmt(k.fee)}</td></tr>
           <tr><td>Delivery</td><td align="right">${k.del ? fmt(k.del) : 'Free'}</td></tr>
-          ${k.creditUsed ? `<tr><td>Referral credit</td><td align="right" style="color:var(--green)">−${fmt(k.creditUsed)}</td></tr>` : ''}
-          <tr><td><b>Refundable Deposit</b><div class="mu">Returned after inspection</div></td><td align="right"><b style="color:var(--green)">${fmt(k.dep)}</b></td></tr>
+          <tr><td><b>Refundable Security Deposit</b><div class="mu">Tracked separately &amp; refunded after return</div></td><td align="right"><b style="color:var(--green)">${fmt(k.dep)}</b></td></tr>
           <tr><td class="big">Total</td><td align="right" class="big">${fmt(k.total)}</td></tr>
         </table>
-        <p class="mu mb" style="margin-top:10px">Buying new costs ~${fmt(it.mrp)}. You save ~${fmt(Math.max(0, it.mrp - k.rent - k.fee))}.</p>
-        <button class="btn w" id="pb" onclick="pay()">Submit Booking Request · ${fmt(k.total)}</button>
+        <button class="btn w" id="pb" style="margin-top:12px" onclick="pay()">Request &amp; Pay (Demo) · ${fmt(k.total)}</button>
       </div>
     </div>`;
 }
 
-function pay() {
+async function pay() {
   const c = T.co, it = S.items.find(i => i.id == c.id), sl = S.sel[c.id] || { s: S.q.start, d: S.q.days };
   if (!$('#ag').checked) { T.co.err = 'Please accept the rental agreement to continue.'; render(1); return; }
   const btn = $('#pb');
-  btn.disabled = true; btn.textContent = 'Processing...';
-  setTimeout(() => {
-    if (c.fail) {
-      T.co.err = 'Simulated payment failure. Your booking was not placed.';
-      T.co.ag = true;
-      render(1);
-      return;
-    }
-    const e = addd(sl.s, sl.d - 1);
-    if (it.ownerId === S.me.id || it.o === S.me.name) { toast('You cannot rent your own listing'); go('item', it.id); return; }
-    if (!avail(it, sl.s, e)) { toast('Dates were just booked!'); go('item', it.id); return; }
-    const k = calcCost(it, sl.d, c.ful, c.useCredits);
-    if (k.creditUsed > 0) S.me.credits = Math.max(0, (S.me.credits || 0) - k.creditUsed);
-    const id = 'CC-' + (24250 + S.bookings.length);
-    S.bookings.unshift({
-      id, item: it.id, renter: S.me.name, renterId: S.me.id, start: sl.s, end: e, days: sl.d,
-      rent: k.rent, dep: k.dep, fee: k.fee, del: k.del, creditUsed: k.creditUsed, total: k.total,
-      status: 'Requested', created: iso(0), rv: 0, ful: c.ful, paymentStatus: 'Authorized (Demo)'
+  btn.disabled = true; btn.textContent = 'Submitting & verifying...';
+  const e = addd(sl.s, sl.d - 1);
+  try {
+    const bkRes = await apiFetch('/api/bookings', {
+      method: 'POST',
+      body: { itemId: it.id, startDate: sl.s, endDate: e, fulfillment: c.ful, pickupSlot: c.slot, idempotencyKey: c.idemKey }
     });
-    notif(`Booking request ${id} sent for "${it.t}"`, 'booking', S.me.id);
-    if (it.ownerId && it.ownerId !== S.me.id) {
-      notif(`${S.me.name} requested "${it.t}" (${df(sl.s)} – ${df(e)})`, 'request', it.ownerId);
-    }
+    const bookingId = bkRes.booking.id;
+    const payRes = await apiFetch('/api/payments/create', {
+      method: 'POST',
+      body: { bookingId, method: $('#pm')?.value || 'UPI', simulateFail: !!c.fail, idempotencyKey: 'pay-' + c.idemKey }
+    });
     T.co = null;
-    go('confirm', id);
-  }, 700);
+    await hydrateFromServer(false);
+    go('confirm', payRes.booking.id);
+  } catch (err) {
+    T.co.err = err.message;
+    T.co.ag = true;
+    if (btn) { btn.disabled = false; btn.textContent = 'Retry Payment'; }
+    render(1);
+  }
 }
 
 function confirm() {
@@ -229,29 +221,26 @@ function bcard(b, ownerView = false) {
   let actions = '';
   if (ownerView) {
     if (b.status === 'Requested') {
-      actions = `<button class="btn s g" onclick="setBookingStatus('${b.id}','Accepted')">Accept</button>
-                 <button class="btn s o" onclick="setBookingStatus('${b.id}','Rejected')">Reject</button>`;
-    } else if (b.status === 'Accepted') {
-      actions = `<button class="btn s" onclick="setBookingStatus('${b.id}','Ready for Pickup')">Mark Ready for Pickup</button>`;
-    } else if (b.status === 'Ready for Pickup') {
-      actions = `<button class="btn s" onclick="setBookingStatus('${b.id}','Picked Up')">Confirm Picked Up</button>`;
-    } else if (b.status === 'Picked Up') {
-      actions = `<button class="btn s" onclick="setBookingStatus('${b.id}','Active')">Mark Active</button>`;
-    } else if (b.status === 'Active') {
-      actions = `<button class="btn s" onclick="setBookingStatus('${b.id}','Return Pending')">Mark Return Pending</button>`;
-    } else if (b.status === 'Return Pending') {
-      actions = `<button class="btn s g" onclick="setBookingStatus('${b.id}','Returned')">Confirm Returned & Refund Deposit</button>`;
+      actions = `<button class="btn s g" onclick="bkAction('${b.id}','accept')">Accept</button>
+                 <button class="btn s o" onclick="bkAction('${b.id}','reject')">Reject</button>`;
+    } else if (['Confirmed', 'Ready for Pickup'].includes(b.status) && !b.lenderHandoverOk) {
+      actions = `<button class="btn s" onclick="bkAction('${b.id}','handover')">Confirm Handover to Renter</button>`;
+    } else if (b.status === 'Return Pending' && b.renterReturnOk && !b.lenderReturnOk) {
+      actions = `<button class="btn s g" onclick="bkAction('${b.id}','return')">Confirm Return Received &amp; Refund</button>`;
     }
   } else {
-    if (['Requested', 'Accepted', 'Ready for Pickup'].includes(b.status)) {
-      actions = `<button class="btn s o" onclick="setBookingStatus('${b.id}','Cancelled')">Cancel Booking</button>`;
+    if (b.status === 'Payment Pending') {
+      actions += `<button class="btn s g" onclick="retryBkPay('${b.id}')">Complete Payment (Demo)</button> `;
     }
-    if (b.status === 'Accepted' || b.status === 'Ready for Pickup') {
-      actions += ` <button class="btn s" onclick="setBookingStatus('${b.id}','Picked Up')">Simulate Pickup</button>`;
-    } else if (b.status === 'Active') {
-      actions += ` <button class="btn s" onclick="setBookingStatus('${b.id}','Return Pending')">Initiate Return</button>`;
+    if (['Requested', 'Accepted', 'Payment Pending', 'Confirmed', 'Ready for Pickup'].includes(b.status)) {
+      actions += `<button class="btn s o" onclick="bkAction('${b.id}','cancel')">Cancel Booking</button> `;
     }
-    actions += ` <button class="btn s o" onclick="openReportModal('Booking','${b.id}','${esc(it.t)}')">${ic('flag')} Report Issue</button>`;
+    if (b.status === 'Picked Up' && b.lenderHandoverOk && !b.renterReceiptOk) {
+      actions += `<button class="btn s" onclick="bkAction('${b.id}','handover')">Confirm Receipt of Garment</button> `;
+    } else if (['Active', 'Picked Up'].includes(b.status) && b.renterReceiptOk && !b.renterReturnOk) {
+      actions += `<button class="btn s" onclick="bkAction('${b.id}','return')">Initiate Return</button> `;
+    }
+    actions += `<button class="btn s o" onclick="openReportModal('Booking','${b.id}','${esc(it.t)}')">${ic('flag')} Report Issue</button>`;
   }
 
   const canReview = !ownerView && b.status === 'Returned' && !b.rv;
@@ -319,42 +308,40 @@ function openBookingChat(bookingId) {
   go('messages');
 }
 
-function setBookingStatus(id, nextStatus) {
-  const b = S.bookings.find(x => x.id === id);
-  if (!b) return;
-  b.status = nextStatus;
-  const it = S.items.find(i => i.id === b.item);
-  const ownerId = it?.ownerId;
-  const isActorOwner = ownerId === S.me.id;
-  const recipientId = isActorOwner ? b.renterId : ownerId;
-  if (nextStatus === 'Returned') {
-    if (it) it.n = (it.n || 0) + 1;
-    notif(`Deposit ${fmt(b.dep)} refunded for ${b.id}`, 'booking', b.renterId);
-  } else if (recipientId && recipientId !== S.me.id) {
-    notif(`Booking ${b.id} (${it?.t || 'Item'}) is now ${nextStatus}`, 'booking', recipientId);
+async function bkAction(id, action) {
+  try {
+    const res = await apiFetch(`/api/bookings/${encodeURIComponent(id)}/${action}`, { method: 'POST' });
+    if (action === 'cancel' && res.refundAmount) {
+      toast(`Cancelled. Refund: ${fmt(res.refundAmount)}`);
+    } else {
+      toast(`Booking ${id} updated`);
+    }
+    await hydrateFromServer(true);
+  } catch (err) {
+    toast(err.message);
   }
-  toast(`Booking ${b.id}: ${nextStatus}`);
-  save(); render(1);
 }
 
-function submitReview(bookingId) {
-  const b = S.bookings.find(x => x.id === bookingId);
-  if (!b || b.status !== 'Returned') { toast('Only completed rentals can be reviewed'); return; }
+async function retryBkPay(id) {
+  try {
+    await apiFetch('/api/payments/create', { method: 'POST', body: { bookingId: id, method: 'UPI', idempotencyKey: 'retry-' + id + '-' + Date.now() } });
+    toast('Payment verified! Booking Confirmed.');
+    await hydrateFromServer(true);
+  } catch (err) {
+    toast(err.message);
+  }
+}
+
+async function submitReview(bookingId) {
   const rating = +$('#rv-st-' + bookingId).value;
   const comment = $('#rv-tx-' + bookingId).value.trim() || 'Great rental experience!';
-  const it = S.items.find(i => i.id === b.item);
-  b.rv = 1;
-  S.reviews.unshift({
-    id: Date.now(), b: b.id, itemId: it.id, itemTitle: it.t, by: S.me.name, byId: 'me',
-    toOwner: ownerInfo(it).n, rating, comment, date: iso(0), verified: true, reply: '', reported: false
-  });
-  it.r = +((it.r * it.n + rating) / (it.n + 1)).toFixed(2);
-  it.n++;
-  if (it.ownerId && it.ownerId !== S.me.id) {
-    notif(`${S.me.name} left a ${rating}★ review on "${it.t}"`, 'review', it.ownerId);
+  try {
+    await apiFetch('/api/reviews', { method: 'POST', body: { bookingId, rating, comment } });
+    toast('Verified review submitted!');
+    await hydrateFromServer(true);
+  } catch (err) {
+    toast(err.message);
   }
-  toast('Verified review submitted!');
-  save(); render(1);
 }
 
 function bookings() {
@@ -435,58 +422,47 @@ function wishlistPg() {
     </div>`;
 }
 
-function createCollection() {
+async function createCollection() {
   const name = ($('#new-col')?.value || '').trim();
   if (!name) { toast('Enter a collection name'); return; }
-  myCollections().push({ id: 'c-' + Date.now(), name, items: [] });
-  save(); toast('Collection "' + name + '" created'); render(1);
+  try {
+    await apiFetch('/api/collections', { method: 'POST', body: { name } });
+    toast('Collection "' + name + '" created');
+    await hydrateFromServer(true);
+  } catch (err) { toast(err.message); }
 }
-function deleteCollection(cid) {
-  const cols = myCollections();
-  const idx = cols.findIndex(c => c.id === cid);
-  if (idx >= 0) cols.splice(idx, 1);
-  save(); render(1);
+async function deleteCollection(cid) {
+  try {
+    await apiFetch('/api/collections/' + encodeURIComponent(cid), { method: 'DELETE' });
+    await hydrateFromServer(true);
+  } catch (err) { toast(err.message); }
 }
-function addToCollection(cid, itemId) {
-  const c = myCollections().find(x => x.id === cid);
-  if (c && !c.items.includes(itemId)) { c.items.push(itemId); save(); toast('Added to ' + c.name); render(1); }
+async function addToCollection(cid, itemId) {
+  try {
+    await apiFetch('/api/collections/' + encodeURIComponent(cid) + '/items', { method: 'POST', body: { itemId } });
+    toast('Added to collection');
+    await hydrateFromServer(true);
+  } catch (err) { toast(err.message); }
 }
-function removeFromCollection(cid, itemId) {
-  const c = myCollections().find(x => x.id === cid);
-  if (c) { c.items = c.items.filter(x => x !== itemId); save(); render(1); }
+async function removeFromCollection(cid, itemId) {
+  try {
+    await apiFetch('/api/collections/' + encodeURIComponent(cid) + '/items/' + itemId, { method: 'DELETE' });
+    await hydrateFromServer(true);
+  } catch (err) { toast(err.message); }
 }
 
-// In-App Messaging (Per-User & Real-Time)
-function sendItemMsg(itemId, ownerId, ownerName) {
+// In-App Messaging (Server-Backed & Real-Time)
+async function sendItemMsg(itemId, ownerId, ownerName) {
   if (!requireAuth('item', itemId)) return;
   const txt = ($('#mg')?.value || '').trim();
   if (!txt) { toast('Type a message first'); return; }
-  const myId = S.me.id;
-  if (ownerId === myId) { toast('This is your own listing'); return; }
-  const it = S.items.find(i => i.id === itemId);
-  let th = S.threads.find(x => x.itemId === itemId && (x.participants || []).includes(myId) && (x.participants || []).includes(ownerId));
-  if (!th) {
-    th = {
-      id: 't-' + Date.now(),
-      participants: [myId, ownerId],
-      participantNames: { [myId]: S.me.name, [ownerId]: ownerName },
-      itemId,
-      itemTitle: it ? it.t : 'Listing',
-      bookingId: null,
-      unreadFor: { [myId]: 0, [ownerId]: 0 },
-      msgs: []
-    };
-    S.threads.unshift(th);
-  }
-  const timeStr = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
-  th.msgs.push({ fromId: myId, fromName: S.me.name, text: txt, time: timeStr, ts: Date.now() });
-  if (!th.unreadFor) th.unreadFor = {};
-  th.unreadFor[ownerId] = (th.unreadFor[ownerId] || 0) + 1;
-  T.msgItem = false;
-  S.activeThread = th.id;
-  notif(`New message from ${S.me.name} about "${th.itemTitle}"`, 'message', ownerId);
-  toast('Message sent to ' + ownerName);
-  save(); render(1);
+  try {
+    const res = await apiFetch('/api/threads', { method: 'POST', body: { peerId: ownerId, itemId, text: txt } });
+    T.msgItem = false;
+    S.activeThread = res.threadId;
+    toast('Message sent to ' + ownerName);
+    await hydrateFromServer(true);
+  } catch (err) { toast(err.message); }
 }
 
 function messagesPg() {
@@ -568,53 +544,28 @@ function messagesPg() {
     </div>`;
 }
 
-function startNewChat() {
+async function startNewChat() {
   const peerId = $('#nc-peer')?.value;
-  const itemId = +$('#nc-item')?.value || 0;
+  const itemId = +$('#nc-item')?.value || null;
   const txt = ($('#nc-msg')?.value || '').trim();
   if (!peerId) return;
   if (!txt) { toast('Please type a message to start the conversation'); return; }
-  const peer = S.users.find(u => u.id === peerId);
-  const it = itemId ? S.items.find(i => i.id === itemId) : null;
-  const myId = S.me.id;
-  let th = S.threads.find(x => (x.participants || []).includes(myId) && (x.participants || []).includes(peerId) && (x.itemId || 0) === itemId);
-  if (!th) {
-    th = {
-      id: 't-' + Date.now(),
-      participants: [myId, peerId],
-      participantNames: { [myId]: S.me.name, [peerId]: peer ? peer.name : 'Member' },
-      itemId,
-      itemTitle: it ? it.t : 'General Inquiry',
-      bookingId: null,
-      unreadFor: { [myId]: 0, [peerId]: 0 },
-      msgs: []
-    };
-    S.threads.unshift(th);
-  }
-  const timeStr = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
-  th.msgs.push({ fromId: myId, fromName: S.me.name, text: txt, time: timeStr, ts: Date.now() });
-  th.unreadFor[peerId] = (th.unreadFor[peerId] || 0) + 1;
-  T.newChat = false;
-  S.activeThread = th.id;
-  notif(`New message from ${S.me.name}: "${txt.slice(0, 40)}"`, 'message', peerId);
-  toast('Conversation started with ' + (peer ? peer.name : 'Member'));
-  save(); render(1);
+  try {
+    const res = await apiFetch('/api/threads', { method: 'POST', body: { peerId, itemId, text: txt } });
+    T.newChat = false;
+    S.activeThread = res.threadId;
+    toast('Conversation started');
+    await hydrateFromServer(true);
+  } catch (err) { toast(err.message); }
 }
 
-function sendThreadMsg(tid) {
+async function sendThreadMsg(tid) {
   const txt = ($('#chat-in')?.value || '').trim();
   if (!txt) return;
-  const th = S.threads.find(x => x.id === tid);
-  if (!th) return;
-  const peerId = th.participants.find(id => id !== S.me.id);
-  const timeStr = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
-  th.msgs.push({ fromId: S.me.id, fromName: S.me.name, text: txt, time: timeStr, ts: Date.now() });
-  if (!th.unreadFor) th.unreadFor = {};
-  if (peerId) {
-    th.unreadFor[peerId] = (th.unreadFor[peerId] || 0) + 1;
-    notif(`New message from ${S.me.name} about "${th.itemTitle}"`, 'message', peerId);
-  }
-  save(); render(1);
+  try {
+    await apiFetch(`/api/threads/${encodeURIComponent(tid)}/messages`, { method: 'POST', body: { text: txt } });
+    await hydrateFromServer(true);
+  } catch (err) { toast(err.message); }
 }
 
 // Notifications Center (Per-User)
@@ -624,7 +575,7 @@ function notificationsPg() {
   return `
     <div class="row sp mb">
       <div><h2>Notifications &amp; Reminders</h2><p class="mu">Updates for ${esc(S.me.name)}.</p></div>
-      ${list.length ? `<button class="btn o s" onclick="myNotifs().forEach(n=>n.read=true);save();render(1)">Mark All Read</button>` : ''}
+      ${list.length ? `<button class="btn o s" onclick="markAllNotifsRead()">Mark All Read</button>` : ''}
     </div>
     <div class="card">
       ${list.length ? list.map(n => `
@@ -636,6 +587,13 @@ function notificationsPg() {
           <span class="mu">${esc(n.t)}</span>
         </div>`).join('') : '<p class="mu">No notifications for you right now.</p>'}
     </div>`;
+}
+
+async function markAllNotifsRead() {
+  try {
+    await apiFetch('/api/notifications/read-all', { method: 'POST' });
+    await hydrateFromServer(true);
+  } catch (err) { toast(err.message); }
 }
 
 // Referral & Reward System
@@ -778,7 +736,15 @@ function profile() {
 
     <div class="row">
       <button class="btn o" onclick="toggleTheme()">Toggle Light / Dark Theme</button>
-      <button class="btn o" onclick="if(confirm('Reset all demo data to defaults?')){localStorage.removeItem('circloset2');location.reload()}">Reset Demo Data</button>
-      <button class="btn warn" onclick="S.user=null;S.route='home';save();render()">Sign Out</button>
+      <button class="btn warn" onclick="doLogout()">Sign Out</button>
     </div>`;
+}
+
+async function doLogout() {
+  try { await apiFetch('/api/auth/logout', { method: 'POST' }); } catch (_) {}
+  _csrfToken = null;
+  S.user = null;
+  disconnectSSE();
+  go('home');
+  toast('Signed out');
 }

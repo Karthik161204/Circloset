@@ -21,15 +21,15 @@ function requireAuth(targetRoute, targetParam = null) {
   return false;
 }
 
-function toggleFav(id) {
+async function toggleFav(id) {
   if (!requireAuth('explore')) return;
-  const favs = myFavs();
-  const i = favs.indexOf(id);
-  if (i < 0) favs.push(id);
-  else favs.splice(i, 1);
-  toast(i < 0 ? 'Saved to wishlist' : 'Removed from wishlist');
-  save();
-  render(1);
+  try {
+    const res = await apiFetch('/api/wishlist/toggle', { method: 'POST', body: { itemId: id } });
+    toast(res.saved ? 'Saved to wishlist' : 'Removed from wishlist');
+    await hydrateFromServer(true);
+  } catch (err) {
+    toast(err.message);
+  }
 }
 
 function toggleLang() {
@@ -234,5 +234,5 @@ if (typeof window !== 'undefined' && window.addEventListener) {
   window.addEventListener('storage', e => { if (e.key === 'circloset2') syncFromStorage(); });
 }
 
-window.addEventListener('DOMContentLoaded', () => render());
-if (document.readyState !== 'loading') render();
+window.addEventListener('DOMContentLoaded', () => { render(); hydrateFromServer(false); });
+if (document.readyState !== 'loading') { render(); hydrateFromServer(false); }

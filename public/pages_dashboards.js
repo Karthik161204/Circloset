@@ -121,11 +121,22 @@ function wardrobe() {
     ${body}`;
 }
 
-function toggleAvail(id) { const i = S.items.find(x => x.id === id); if (i) { i.off = !i.off; save(); toast(i.off ? 'Listing paused' : 'Listing active'); render(1); } }
-function deleteItem(id) {
+async function toggleAvail(id) {
+  const i = S.items.find(x => x.id === id);
+  if (!i) return;
+  try {
+    await apiFetch('/api/items/' + id, { method: 'PATCH', body: { off: !i.off } });
+    toast(!i.off ? 'Listing paused' : 'Listing active');
+    await hydrateFromServer(true);
+  } catch (err) { toast(err.message); }
+}
+async function deleteItem(id) {
   if (!confirm('Delete this listing?')) return;
-  S.items = S.items.filter(x => x.id !== id);
-  save(); toast('Listing deleted'); render(1);
+  try {
+    await apiFetch('/api/items/' + id, { method: 'DELETE' });
+    toast('Listing deleted');
+    await hydrateFromServer(true);
+  } catch (err) { toast(err.message); }
 }
 function editItem(id) { T.editId = id; go('list'); }
 function replyReview(id) {
@@ -236,29 +247,28 @@ function publishListing() {
       r.readAsDataURL(f);
     });
   };
-  readImgs(imgs => {
+  readImgs(async imgs => {
     const payload = {
       t: v('lt'), b: v('lb') || '—', c: v('lc'), s: v('ls'), cd: v('ld'), st: v('lst'),
       col: v('lcol'), area: v('la'), serviceAreas: [v('la')], p, d: +v('ldp') || Math.round(p * 3),
       occ: oc, desc: v('ldesc'), meas: { chest: +v('lm-ch') || 94, waist: +v('lm-wa') || 78, hip: +v('lm-hp') || 100, length: 74 }
     };
-    if (T.editId) {
-      const idx = S.items.findIndex(i => i.id === T.editId);
-      if (idx >= 0) {
-        S.items[idx] = Object.assign(S.items[idx], payload, imgs.length ? { imgs } : {});
+    if (imgs.length) payload.imgs = imgs;
+    try {
+      if (T.editId) {
+        await apiFetch('/api/items/' + T.editId, { method: 'PATCH', body: payload });
         toast('Listing updated!');
+        T.editId = null;
+      } else {
+        await apiFetch('/api/items', { method: 'POST', body: payload });
+        toast('Listing published!');
       }
-      T.editId = null;
-    } else {
-      S.items.unshift(Object.assign({
-        id: Math.max(0, ...S.items.map(i => i.id)) + 1,
-        clean: 0, r: 4.8, n: 0, o: S.me.name, ownerId: S.me.id, g: 'U', mrp: p * 8,
-        blk: [], j: 0.6, live: 1, off: 0, ok: 1, util: 10, imgs
-      }, payload));
-      notif(`Your listing "${payload.t}" is now live`, 'listing');
-      toast('Listing published!');
+      await hydrateFromServer(false);
+      S.lenderTab = 'inventory';
+      go('wardrobe');
+    } catch (err) {
+      $('#le2').textContent = err.message;
     }
-    save(); S.lenderTab = 'inventory'; go('wardrobe');
   });
 }
 
@@ -287,19 +297,20 @@ function openReportModal(targetType, targetId, targetLabel) {
     </div>`;
 }
 function closeModal() { const r = $('#modal-root'); if (r) r.innerHTML = ''; }
-function submitReport(targetType, targetId, targetLabel) {
+async function submitReport(targetType, targetId, targetLabel) {
   const note = ($('#rep-note')?.value || '').trim();
   const type = $('#rep-type')?.value || 'Other';
   if (note.length < 5) { toast('Please provide at least a short description'); return; }
   const ev = $('#rep-ev')?.files[0];
-  S.reports.unshift({
-    id: Date.now(), type, b: targetType + ' #' + targetId, item: targetLabel,
-    by: S.user ? S.me.name : 'Guest User', byId: S.user ? S.me.id : null,
-    note: note + (ev ? ` (photo: ${ev.name})` : ''),
-    amt: 0, dep: 0, st: 'Open', resolutionNote: '', date: iso(0)
-  });
-  notif(`New ${type} report for "${targetLabel}"`, 'report', 'admin');
-  closeModal(); save(); toast('Report submitted to CIRCLOSET Admin');
+  try {
+    await apiFetch('/api/reports', {
+      method: 'POST',
+      body: { type, targetRef: targetType + ' #' + targetId, itemTitle: targetLabel, note: note + (ev ? ` (photo: ${ev.name})` : '') }
+    });
+    closeModal();
+    toast('Report submitted to CIRCLOSET Admin');
+    await hydrateFromServer(true);
+  } catch (err) { toast(err.message); }
 }
 function reportReview(revId) {
   const r = S.reviews.find(x => x.id === revId);
@@ -550,21 +561,27 @@ function admin() {
     ${body}`;
 }
 
-function admVerify(id) { const u = S.users.find(x => x.id === id); if (u) { u.v = 1; save(); toast('User verified'); render(1); } }
-function admSuspend(id) { const u = S.users.find(x => x.id === id); if (u) { u.suspended = !u.suspended; save(); toast(u.suspended ? 'Account suspended' : 'Account restored'); render(1); } }
-function admToggleItem(id) { const i = S.items.find(x => x.id === id); if (i) { i.live = i.live ? 0 : 1; save(); toast(i.live ? 'Listing restored' : 'Listing removed'); render(1); } }
-function admReport(id, st) {
-  const r = S.reports.find(x => x.id === id);
-  if (!r) return;
-  r.st = st;
-  if (st === 'Resolved' || st === 'Rejected') r.resolutionNote = st + ' by Admin on ' + df(iso(0));
-  save(); toast('Report marked ' + st); render(1);
+async function admVerify(id) {
+  try { await apiFetch('/api/admin/users/' + encodeURIComponent(id), { method: 'PATCH', body: { verified: true } }); toast('User verified'); await hydrateFromServer(true); } catch (e) { toast(e.message); }
 }
-function pModPost(id) { const p = S.posts.find(x => x.id === id); if (p) { p.removed = !p.removed; save(); render(1); } }
-function admDelReview(id) { S.reviews = S.reviews.filter(r => r.id !== id); save(); toast('Review removed'); render(1); }
-function admAddCat() {
+async function admSuspend(id) {
+  const u = S.users.find(x => x.id === id);
+  try { await apiFetch('/api/admin/users/' + encodeURIComponent(id), { method: 'PATCH', body: { suspended: !(u && u.suspended) } }); toast('Account updated'); await hydrateFromServer(true); } catch (e) { toast(e.message); }
+}
+async function admToggleItem(id) {
+  const i = S.items.find(x => x.id === id);
+  try { await apiFetch('/api/admin/items/' + id, { method: 'PATCH', body: { live: !(i && i.live) } }); toast('Listing updated'); await hydrateFromServer(true); } catch (e) { toast(e.message); }
+}
+async function admReport(id, st) {
+  try { await apiFetch('/api/admin/reports/' + id, { method: 'PATCH', body: { status: st, resolutionNote: st + ' by Admin' } }); toast('Report marked ' + st); await hydrateFromServer(true); } catch (e) { toast(e.message); }
+}
+function pModPost(id) { const p = S.posts.find(x => x.id === id); if (p) { p.removed = !p.removed; render(1); } }
+function admDelReview(id) { S.reviews = S.reviews.filter(r => r.id !== id); toast('Review removed'); render(1); }
+async function admAddCat() {
   const v = ($('#new-cat')?.value || '').trim();
-  if (!v || S.categories.includes(v)) return;
-  S.categories.push(v); save(); render(1);
+  if (!v) return;
+  try { await apiFetch('/api/admin/categories', { method: 'POST', body: { name: v } }); await hydrateFromServer(true); } catch (e) { toast(e.message); }
 }
-function admDelCat(cat) { S.categories = S.categories.filter(c => c !== cat); save(); render(1); }
+async function admDelCat(cat) {
+  try { await apiFetch('/api/admin/categories/' + encodeURIComponent(cat), { method: 'DELETE' }); await hydrateFromServer(true); } catch (e) { toast(e.message); }
+}
