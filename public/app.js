@@ -22,9 +22,11 @@ function requireAuth(targetRoute, targetParam = null) {
 }
 
 function toggleFav(id) {
-  const i = S.favs.indexOf(id);
-  if (i < 0) S.favs.push(id);
-  else S.favs.splice(i, 1);
+  if (!requireAuth('explore')) return;
+  const favs = myFavs();
+  const i = favs.indexOf(id);
+  if (i < 0) favs.push(id);
+  else favs.splice(i, 1);
   toast(i < 0 ? 'Saved to wishlist' : 'Removed from wishlist');
   save();
   render(1);
@@ -67,17 +69,18 @@ function toggleBell() {
   const p = $('#bp');
   if (!p) return;
   if (!T.bell) { p.style.display = 'none'; return; }
+  const list = myNotifs();
   p.style.display = 'block';
   p.innerHTML = `
     <div class="row sp mb">
       <b>Notifications</b>
       <button class="btn o s" style="padding:3px 9px" onclick="go('notifications')">View All</button>
     </div>
-    ${S.notifs.slice(0, 6).map(n => `
+    ${list.slice(0, 6).map(n => `
       <div style="padding:8px 0;border-bottom:1px solid var(--line);opacity:${n.read ? 0.65 : 1}">
         <div style="font-size:13px">${esc(n.m)}</div>
         <div class="mu" style="font-size:11px">${esc(n.t)}</div>
-      </div>`).join('') || '<p class="mu">No notifications yet.</p>'}`;
+      </div>`).join('') || '<p class="mu">No notifications for you yet.</p>'}`;
 }
 
 function render(keepScroll = false) {
@@ -110,8 +113,8 @@ function render(keepScroll = false) {
   };
 
   const viewFn = VIEWS[r] || home;
-  const unreadNotifs = S.notifs.filter(n => !n.read).length;
-  const unreadMsgs = S.threads.reduce((a, th) => a + (th.unread || 0), 0);
+  const unreadNotifs = myNotifs().filter(n => !n.read).length;
+  const unreadMsgs = myThreads().reduce((a, th) => a + threadUnread(th), 0);
 
   const globalNav = [
     ['home', t('nav_home')],
@@ -235,6 +238,30 @@ function render(keepScroll = false) {
   if (r === 'explore') grid();
   if (r === 'list' && $('#sg')) sugPrice();
   if (keepScroll) window.scrollTo(0, y);
+}
+
+function syncFromStorage() {
+  try {
+    const raw = localStorage.getItem('circloset2');
+    if (!raw) return;
+    const shared = JSON.parse(raw);
+    const prevUnread = myNotifs().filter(n => !n.read).length;
+    const { user, me, mode, route, param, activeThread } = S;
+    Object.assign(S, shared, { user, me, mode, route, param, activeThread });
+    const newList = myNotifs();
+    const newUnread = newList.filter(n => !n.read).length;
+    if (S.user && newUnread > prevUnread && newList[0]) {
+      toast(newList[0].m);
+    }
+    render(1);
+  } catch (e) {}
+}
+
+if (typeof syncChannel !== 'undefined' && syncChannel) {
+  syncChannel.onmessage = () => syncFromStorage();
+}
+if (typeof window !== 'undefined' && window.addEventListener) {
+  window.addEventListener('storage', e => { if (e.key === 'circloset2') syncFromStorage(); });
 }
 
 window.addEventListener('DOMContentLoaded', () => render());

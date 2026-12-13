@@ -398,33 +398,7 @@ function seed() {
     { id: 'out2', name: 'Festive Saree & Polki', itemIds: [5, 20], created: iso(-2) }
   ];
 
-  const threads = [
-    {
-      id: 't1',
-      peerId: 'u4',
-      peerName: 'Karthik V.',
-      itemId: 11,
-      itemTitle: 'Ivory Kurta with Nehru Jacket',
-      bookingId: 'CC-24118',
-      unread: 1,
-      msgs: [
-        { from: 'me', text: 'Hi Karthik! Is the Nehru jacket included with the ivory kurta?', time: 'Yesterday, 6:15 PM' },
-        { from: 'them', text: 'Yes Priya, both kurta and woven jacket are included. Freshly dry cleaned!', time: 'Yesterday, 6:22 PM' }
-      ]
-    },
-    {
-      id: 't2',
-      peerId: 'u21',
-      peerName: 'Ananya M.',
-      itemId: 102,
-      itemTitle: 'Grey Wrap Party Dress',
-      bookingId: 'CC-24124',
-      unread: 1,
-      msgs: [
-        { from: 'them', text: 'Hi! Can I pick this up near Velachery MRTS around 5 PM?', time: 'Today, 9:10 AM' }
-      ]
-    }
-  ];
+  const threads = [];
 
   const posts = [
     {
@@ -490,7 +464,7 @@ function seed() {
   };
 
   return {
-    version: 2,
+    version: 3,
     user: null, // null = guest browsing, 'me' = logged-in member, 'admin' = Admin
     mode: 'rent', // 'rent' | 'lend'
     route: 'home',
@@ -513,8 +487,8 @@ function seed() {
     },
     items,
     bookings,
-    favs: [5, 11],
-    collections,
+    favsByUser: { me: [5, 11] },
+    collectionsByUser: { me: collections },
     savedOutfits,
     threads,
     posts,
@@ -522,11 +496,7 @@ function seed() {
     reports,
     referrals,
     categories: [...DEFAULT_CATS],
-    notifs: [
-      { id: 1, m: 'Your booking CC-24118 for "Ivory Kurta with Nehru Jacket" is Accepted!', t: 'Now', read: false, type: 'booking' },
-      { id: 2, m: 'Ananya M. requested "Grey Wrap Party Dress" for ' + df(iso(4)), t: '1h', read: false, type: 'request' },
-      { id: 3, m: 'New message from Karthik V. about Ivory Kurta', t: '3h', read: true, type: 'message' }
-    ],
+    notifs: [],
     users,
     cfg: JSON.parse(JSON.stringify(CFG0)),
     q: { occ: 'Wedding', g: 'Any', size: 'M', style: 'Any', color: 'Any', budget: 750, start: iso(7), days: 1, max: 10, ex: null },
@@ -540,12 +510,37 @@ try {
   const raw2 = localStorage.getItem('circloset2');
   if (raw2) S = JSON.parse(raw2);
 } catch (e) {}
-if (!S) S = seed();
+if (!S || !S.favsByUser) S = seed();
+if (!S.version || S.version < 3) {
+  S.version = 3;
+  S.threads = [];
+  S.notifs = [];
+  try { localStorage.setItem('circloset2', JSON.stringify(S)); } catch (e) {}
+}
+
+// Restore per-tab session so different tabs can stay logged in as different users
+try {
+  const sess = JSON.parse(sessionStorage.getItem('circloset_session') || 'null');
+  if (sess) {
+    S.user = sess.user ?? null;
+    if (sess.me) S.me = sess.me;
+    if (sess.mode) S.mode = sess.mode;
+    if (sess.route) S.route = sess.route;
+    if (sess.param !== undefined) S.param = sess.param;
+    if (sess.activeThread) S.activeThread = sess.activeThread;
+  }
+} catch (e) {}
 
 let T = { bell: false, mobileMenu: false, co: null, msgItem: false, activeImg: 0, editId: null };
+const syncChannel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('circloset_sync') : null;
 
-const save = () => {
-  try { localStorage.setItem('circloset2', JSON.stringify(S)); } catch (e) {}
+const save = (broadcast = true) => {
+  try {
+    const { user, mode, route, param, activeThread, me, ...shared } = S;
+    localStorage.setItem('circloset2', JSON.stringify({ ...shared, user: null, mode: 'rent', route: 'home', param: null, activeThread: null, me: seed().me }));
+    sessionStorage.setItem('circloset_session', JSON.stringify({ user, mode, route, param, activeThread, me }));
+    if (broadcast && syncChannel) syncChannel.postMessage({ from: S.me?.id || 'guest', ts: Date.now() });
+  } catch (e) {}
 };
 
 const toast = m => {
@@ -557,9 +552,34 @@ const toast = m => {
   toast._t = setTimeout(() => el.classList.remove('on'), 2800);
 };
 
-const notif = (m, type = 'info') => {
-  S.notifs.unshift({ id: Date.now(), m, t: 'Now', read: false, type });
+const notif = (m, type = 'info', targetUserId = null) => {
+  const uid = targetUserId || S.me?.id || 'me';
+  const timeStr = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+  S.notifs.unshift({ id: Date.now() + Math.floor(Math.random() * 1000), userId: uid, m, t: timeStr, ts: Date.now(), read: false, type });
   save();
+};
+
+const myNotifs = () => S.user ? S.notifs.filter(n => n.userId === (S.user === 'admin' ? 'admin' : S.me.id)) : [];
+const myThreads = () => S.user ? S.threads.filter(th => (th.participants || []).includes(S.user === 'admin' ? 'admin' : S.me.id)) : [];
+const threadUnread = th => (th.unreadFor && th.unreadFor[S.me.id]) || 0;
+const myFavs = () => {
+  if (!S.user) return [];
+  const uid = S.me.id;
+  if (!S.favsByUser[uid]) S.favsByUser[uid] = [];
+  return S.favsByUser[uid];
+};
+const myCollections = () => {
+  if (!S.user) return [];
+  const uid = S.me.id;
+  if (!S.collectionsByUser[uid]) {
+    S.collectionsByUser[uid] = [
+      { id: 'c1-' + uid, name: 'Wedding', items: [] },
+      { id: 'c2-' + uid, name: 'College', items: [] },
+      { id: 'c3-' + uid, name: 'Party', items: [] },
+      { id: 'c4-' + uid, name: 'Casual', items: [] }
+    ];
+  }
+  return S.collectionsByUser[uid];
 };
 
 // Color & Distance Helpers
@@ -616,17 +636,18 @@ const itemStatus = (it, s, e) => !it.live || it.off ? t('unavailable') : avail(i
 
 // Trust Score computed from actual bookings & reviews
 function ownerInfo(it) {
-  const isMe = it.ownerId === 'me' || it.o === S.me.name;
+  const isMe = S.user && (it.ownerId === S.me.id || it.o === S.me.name);
   const ownerName = isMe ? S.me.name : it.o;
-  const u = S.users.find(x => x.name === ownerName) || OWNERS.find(x => x.n === ownerName) || { v: 1, ret: 96 };
-  const ownerItems = S.items.filter(x => x.o === ownerName).map(x => x.id);
-  const completed = S.bookings.filter(b => ownerItems.includes(b.item) && b.status === 'Returned').length + (isMe ? 4 : 12);
+  const u = S.users.find(x => (it.ownerId && x.id === it.ownerId) || x.name === ownerName) || OWNERS.find(x => x.n === ownerName) || { v: 1, ret: 96 };
+  const ownerItems = S.items.filter(x => (it.ownerId && x.ownerId === it.ownerId) || x.o === ownerName).map(x => x.id);
+  const completed = S.bookings.filter(b => ownerItems.includes(b.item) && b.status === 'Returned').length + (it.ownerId && it.ownerId.startsWith('u-') ? 0 : (isMe ? 4 : 12));
   const revs = S.reviews.filter(r => r.toOwner === ownerName);
   const avgRating = revs.length ? +(revs.reduce((a, r) => a + r.rating, 0) / revs.length).toFixed(1) : (it.r || 4.7);
   return {
+    id: it.ownerId || u.id || null,
     n: ownerName,
     v: u.v ? 1 : 0,
-    ret: u.ret || 97,
+    ret: u.ret || 98,
     completed,
     rating: avgRating,
     reviewCount: revs.length
@@ -655,7 +676,7 @@ function score(it, q) {
 function matches(q) {
   const e = addd(q.start, q.days - 1);
   return S.items
-    .filter(it => avail(it, q.start, e) && dist(it) <= q.max && (q.g === 'Any' || it.g === 'U' || (q.g === 'Women' ? it.g === 'F' : it.g === 'M')) && it.ok)
+    .filter(it => avail(it, q.start, e) && dist(it) <= q.max && (q.g === 'Any' || it.g === 'U' || (q.g === 'Women' ? it.g === 'F' : it.g === 'M')) && it.ok && (!S.user || S.user === 'admin' || (it.ownerId !== S.me.id && it.o !== S.me.name)))
     .map(it => ({ it, sc: score(it, q) }))
     .sort((a, b) => b.sc.t - a.sc.t);
 }

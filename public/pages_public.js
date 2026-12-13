@@ -190,6 +190,7 @@ function explore() {
         </div>
       </details>
     </div>
+    <div id="lender-strip" class="mb"></div>
     <div id="gr" class="grid ${S.exploreView === 'list' ? 'list-view' : ''}"></div>`;
 }
 
@@ -197,7 +198,8 @@ function grid() {
   const f = S.f, q = S.q;
   let L = S.items.filter(i =>
     i.live && i.ok &&
-    (!f.txt || (i.t + ' ' + i.b + ' ' + i.c + ' ' + (i.desc || '')).toLowerCase().includes(f.txt.toLowerCase())) &&
+    (!S.user || S.user === 'admin' || (i.ownerId !== S.me.id && i.o !== S.me.name)) &&
+    (!f.txt || (i.t + ' ' + i.b + ' ' + i.c + ' ' + i.o + ' ' + (i.desc || '')).toLowerCase().includes(f.txt.toLowerCase())) &&
     (!f.cat || i.c === f.cat) &&
     (!f.occ || i.occ.includes(f.occ)) &&
     (!f.size || i.s === f.size || i.s === 'Free') &&
@@ -218,10 +220,15 @@ function grid() {
     distance: (a, b) => dist(a) - dist(b)
   };
   L.sort(sorters[f.sort] || sorters.match);
+  const lenders = [...new Map(L.map(i => { const o = ownerInfo(i); return [o.n, { n: o.n, area: i.area, count: L.filter(x => ownerInfo(x).n === o.n).length }]; })).values()];
+  const ls = $('#lender-strip');
+  if (ls) {
+    ls.innerHTML = lenders.length ? `<div class="row" style="gap:6px"><span class="mu" style="font-size:13px">Lenders with matching clothes (${lenders.length}):</span>${lenders.slice(0, 10).map(l => `<button class="ch" style="padding:4px 11px;font-size:12px" onclick="setF('txt','${esc(l.n)}');$('#ft').value='${esc(l.n)}'">${esc(l.n)} · ${esc(l.area)} (${l.count})</button>`).join('')}</div>` : '';
+  }
   const gr = $('#gr');
   if (gr) gr.innerHTML = L.length ? L.map(i => card(i, f.sort === 'match' ? sc(i) : null)).join('') : empty();
   const cn = $('#cn');
-  if (cn) cn.textContent = `${L.length} outfit${L.length === 1 ? '' : 's'} found` + (f.start ? ` · available on ${df(f.start)}` : '');
+  if (cn) cn.textContent = `${L.length} outfit${L.length === 1 ? '' : 's'} from ${lenders.length} lender${lenders.length === 1 ? '' : 's'}` + (f.start ? ` · available on ${df(f.start)}` : '');
 }
 
 function setF(k, v) { S.f[k] = v; save(); grid(); }
@@ -387,7 +394,7 @@ function itemPg() {
   const o = ownerInfo(it);
   const av = avail(it, sl.s, endStr);
   const sc = score(it, { ...q, start: sl.s, days: sl.d });
-  const fv = S.favs.includes(it.id);
+  const fv = myFavs().includes(it.id);
   const sim = matches({ ...q, start: sl.s, days: sl.d }).filter(m => m.it.id !== it.id).slice(0, 4);
   const revs = S.reviews.filter(r => r.itemId === it.id);
   const viewCount = (it.imgs && it.imgs.length > 1) ? it.imgs.length : 3;
@@ -467,18 +474,23 @@ function itemPg() {
           </div>
         </div>
 
-        <div class="row">
-          <button class="btn" ${av ? '' : 'disabled'} onclick="startCo(${it.id})">${esc(t('book_now'))}</button>
-          <button class="btn o" onclick="toggleFav(${it.id})">${fv ? '♥ Saved' : '♡ Save'}</button>
-          <button class="btn o" onclick="T.msgItem=!T.msgItem;render(1)">${ic('msg')} Message Lender</button>
-        </div>
+        ${S.user && (it.ownerId === S.me.id || it.o === S.me.name) ? `
+          <div class="al mb">This is your own listing. You cannot rent your own item — only other members can book it.</div>
+          <div class="row">
+            <button class="btn" onclick="switchMode('lend')">Manage in Lender Dashboard</button>
+          </div>` : `
+          <div class="row">
+            <button class="btn" ${av ? '' : 'disabled'} onclick="startCo(${it.id})">${esc(t('book_now'))}</button>
+            <button class="btn o" onclick="toggleFav(${it.id})">${fv ? '♥ Saved' : '♡ Save'}</button>
+            <button class="btn o" onclick="T.msgItem=!T.msgItem;render(1)">${ic('msg')} Message Lender</button>
+          </div>`}
 
         ${T.msgItem ? `
           <div class="card" style="margin-top:12px">
             <label for="mg">Message to ${esc(o.n)}</label>
             <div class="row">
-              <input id="mg" style="flex:1" maxlength="240" placeholder="Ask about fit, blouse/accessories, or pickup time...">
-              <button class="btn s" onclick="sendItemMsg(${it.id},'${esc(o.n)}')">Send</button>
+              <input id="mg" style="flex:1" maxlength="240" placeholder="Ask about fit, blouse/accessories, or pickup time..." onkeydown="if(event.key==='Enter')sendItemMsg(${it.id},'${esc(it.ownerId || 'u1')}','${esc(o.n)}')">
+              <button class="btn s" onclick="sendItemMsg(${it.id},'${esc(it.ownerId || 'u1')}','${esc(o.n)}')">Send</button>
             </div>
           </div>` : ''}
       </div>
@@ -713,7 +725,15 @@ function publishPost() {
   };
   if (f && f.size < 500000) { const r = new FileReader(); r.onload = () => add(r.result); r.readAsDataURL(f); } else add(null);
 }
-function likePost(id) { const p = S.posts.find(x => x.id === id); p.likedByMe = !p.likedByMe; p.likes += p.likedByMe ? 1 : -1; save(); render(1); }
+function likePost(id) {
+  const p = S.posts.find(x => x.id === id);
+  p.likedByMe = !p.likedByMe;
+  p.likes += p.likedByMe ? 1 : -1;
+  if (p.likedByMe && S.user && p.authorId && p.authorId !== S.me.id) {
+    notif(`${S.me.name} liked your post "${p.title}"`, 'community', p.authorId);
+  }
+  save(); render(1);
+}
 function savePost(id) { const p = S.posts.find(x => x.id === id); p.saved = !p.saved; save(); toast(p.saved ? 'Post saved' : 'Removed from saved'); render(1); }
 function commentPost(id) {
   if (!requireAuth('community')) return;
@@ -721,5 +741,8 @@ function commentPost(id) {
   if (!txt) return;
   const p = S.posts.find(x => x.id === id);
   p.comments.push({ by: S.me.name, text: txt, time: 'Just now' });
+  if (p.authorId && p.authorId !== S.me.id) {
+    notif(`${S.me.name} commented on your post "${p.title}"`, 'community', p.authorId);
+  }
   save(); render(1);
 }

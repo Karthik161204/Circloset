@@ -44,7 +44,7 @@ function doRegister() {
   if (S.users.some(u => u.email.toLowerCase() === e)) { $('#le').textContent = 'An account with this email already exists.'; return; }
   const id = 'u-' + Date.now();
   const newUser = {
-    id, name, email: e, pass: p, role: 'Both', area, v: 1, suspended: false, plus: 0,
+    id, name, email: e, pass: p, role: 'Both', area, v: 1, ret: 98, suspended: false, plus: 0,
     refCode: name.slice(0, 4).toUpperCase().replace(/[^A-Z]/g, 'U') + '-CC',
     credits: 0, meas: { prefSize: 'M', chest: 92, waist: 76, hip: 98, height: 165 }, joined: iso(0)
   };
@@ -98,6 +98,10 @@ function calcCost(it, days, ful, useCredits = false) {
 function startCo(id) {
   if (!requireAuth('item', id)) return;
   const it = S.items.find(i => i.id == id);
+  if (it && (it.ownerId === S.me.id || it.o === S.me.name)) {
+    toast('You cannot rent your own listing');
+    return;
+  }
   const sl = S.sel[id] || { s: S.q.start, d: S.q.days };
   if (!avail(it, sl.s, addd(sl.s, sl.d - 1))) { toast('Selected dates are no longer available'); return; }
   T.co = { id, ful: 'pickup', ag: false, fail: false, useCredits: false, err: '' };
@@ -170,6 +174,7 @@ function pay() {
       return;
     }
     const e = addd(sl.s, sl.d - 1);
+    if (it.ownerId === S.me.id || it.o === S.me.name) { toast('You cannot rent your own listing'); go('item', it.id); return; }
     if (!avail(it, sl.s, e)) { toast('Dates were just booked!'); go('item', it.id); return; }
     const k = calcCost(it, sl.d, c.ful, c.useCredits);
     if (k.creditUsed > 0) S.me.credits = Math.max(0, (S.me.credits || 0) - k.creditUsed);
@@ -179,7 +184,10 @@ function pay() {
       rent: k.rent, dep: k.dep, fee: k.fee, del: k.del, creditUsed: k.creditUsed, total: k.total,
       status: 'Requested', created: iso(0), rv: 0, ful: c.ful, paymentStatus: 'Authorized (Demo)'
     });
-    notif(`Booking request ${id} sent for ${it.t}`, 'booking');
+    notif(`Booking request ${id} sent for "${it.t}"`, 'booking', S.me.id);
+    if (it.ownerId && it.ownerId !== S.me.id) {
+      notif(`${S.me.name} requested "${it.t}" (${df(sl.s)} – ${df(e)})`, 'request', it.ownerId);
+    }
     T.co = null;
     go('confirm', id);
   }, 700);
@@ -276,9 +284,39 @@ function bcard(b, ownerView = false) {
       ${stepBar(b.status)}
       ${dueSoon ? `<div class="al mb">Return reminder: due ${b.end === iso(0) ? 'today' : df(b.end)} by 8:00 PM.</div>` :
         (['Accepted', 'Ready for Pickup', 'Picked Up', 'Active'].includes(b.status) ? `<p class="mu mb">Return countdown: ${Math.max(0, daysLeft)} day(s) left</p>` : '')}
-      <div class="row">${actions}</div>
+      <div class="row">${actions} <button class="btn s o" onclick="openBookingChat('${b.id}')">${ic('msg')} Message</button></div>
       ${reviewBox}
     </div>`;
+}
+
+function openBookingChat(bookingId) {
+  if (!requireAuth('messages')) return;
+  const b = S.bookings.find(x => x.id === bookingId);
+  if (!b) return;
+  const it = S.items.find(i => i.id === b.item);
+  if (!it) return;
+  const myId = S.me.id;
+  const isOwner = it.ownerId === myId;
+  const peerId = isOwner ? b.renterId : it.ownerId;
+  const peerName = isOwner ? b.renter : ownerInfo(it).n;
+  if (!peerId || peerId === myId) { toast('Cannot message yourself'); return; }
+  let th = S.threads.find(x => x.itemId === it.id && (x.participants || []).includes(myId) && (x.participants || []).includes(peerId));
+  if (!th) {
+    th = {
+      id: 't-' + Date.now(),
+      participants: [myId, peerId],
+      participantNames: { [myId]: S.me.name, [peerId]: peerName },
+      itemId: it.id,
+      itemTitle: it.t,
+      bookingId: b.id,
+      unreadFor: { [myId]: 0, [peerId]: 0 },
+      msgs: []
+    };
+    S.threads.unshift(th);
+  }
+  S.activeThread = th.id;
+  save();
+  go('messages');
 }
 
 function setBookingStatus(id, nextStatus) {
@@ -286,11 +324,14 @@ function setBookingStatus(id, nextStatus) {
   if (!b) return;
   b.status = nextStatus;
   const it = S.items.find(i => i.id === b.item);
+  const ownerId = it?.ownerId;
+  const isActorOwner = ownerId === S.me.id;
+  const recipientId = isActorOwner ? b.renterId : ownerId;
   if (nextStatus === 'Returned') {
     if (it) it.n = (it.n || 0) + 1;
-    notif(`Deposit ${fmt(b.dep)} refunded for ${b.id}`, 'booking');
-  } else {
-    notif(`Booking ${b.id} updated to ${nextStatus}`, 'booking');
+    notif(`Deposit ${fmt(b.dep)} refunded for ${b.id}`, 'booking', b.renterId);
+  } else if (recipientId && recipientId !== S.me.id) {
+    notif(`Booking ${b.id} (${it?.t || 'Item'}) is now ${nextStatus}`, 'booking', recipientId);
   }
   toast(`Booking ${b.id}: ${nextStatus}`);
   save(); render(1);
@@ -309,7 +350,9 @@ function submitReview(bookingId) {
   });
   it.r = +((it.r * it.n + rating) / (it.n + 1)).toFixed(2);
   it.n++;
-  notif('Thanks for reviewing ' + it.t, 'review');
+  if (it.ownerId && it.ownerId !== S.me.id) {
+    notif(`${S.me.name} left a ${rating}★ review on "${it.t}"`, 'review', it.ownerId);
+  }
   toast('Verified review submitted!');
   save(); render(1);
 }
@@ -338,11 +381,12 @@ function bookings() {
 // Wishlist & Custom Collections
 function wishlistPg() {
   if (!requireAuth('wishlist')) return '';
-  const favItems = S.items.filter(i => S.favs.includes(i.id));
+  const favs = myFavs(), cols = myCollections();
+  const favItems = S.items.filter(i => favs.includes(i.id));
   return `
     <div class="row sp mb">
       <div>
-        <h2>Wishlist & Custom Collections</h2>
+        <h2>Wishlist &amp; Custom Collections</h2>
         <p class="mu">Organize saved outfits for College, Wedding, Party, or Casual looks and check live availability.</p>
       </div>
       <div class="row">
@@ -352,7 +396,7 @@ function wishlistPg() {
     </div>
 
     <div class="g2 mb">
-      ${S.collections.map(col => {
+      ${cols.map(col => {
         const colItems = col.items.map(id => S.items.find(i => i.id === id)).filter(Boolean);
         return `
           <div class="card">
@@ -384,7 +428,7 @@ function wishlistPg() {
           <div class="row" style="margin-top:8px">
             <select style="flex:1;padding:6px 8px;font-size:12.5px" onchange="if(this.value){addToCollection(this.value,${it.id});this.value=''}">
               <option value="">+ Add to collection...</option>
-              ${S.collections.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}
+              ${cols.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}
             </select>
           </div>
         </div>`).join('') : empty('No saved favourites yet', 'Tap the heart icon on any outfit to save it.', 'Explore Outfits', 'explore')}
@@ -394,70 +438,167 @@ function wishlistPg() {
 function createCollection() {
   const name = ($('#new-col')?.value || '').trim();
   if (!name) { toast('Enter a collection name'); return; }
-  S.collections.push({ id: 'c-' + Date.now(), name, items: [] });
+  myCollections().push({ id: 'c-' + Date.now(), name, items: [] });
   save(); toast('Collection "' + name + '" created'); render(1);
 }
-function deleteCollection(cid) { S.collections = S.collections.filter(c => c.id !== cid); save(); render(1); }
+function deleteCollection(cid) {
+  const cols = myCollections();
+  const idx = cols.findIndex(c => c.id === cid);
+  if (idx >= 0) cols.splice(idx, 1);
+  save(); render(1);
+}
 function addToCollection(cid, itemId) {
-  const c = S.collections.find(x => x.id === cid);
+  const c = myCollections().find(x => x.id === cid);
   if (c && !c.items.includes(itemId)) { c.items.push(itemId); save(); toast('Added to ' + c.name); render(1); }
 }
 function removeFromCollection(cid, itemId) {
-  const c = S.collections.find(x => x.id === cid);
+  const c = myCollections().find(x => x.id === cid);
   if (c) { c.items = c.items.filter(x => x !== itemId); save(); render(1); }
 }
 
-// In-App Messaging
-function sendItemMsg(itemId, ownerName) {
+// In-App Messaging (Per-User & Real-Time)
+function sendItemMsg(itemId, ownerId, ownerName) {
   if (!requireAuth('item', itemId)) return;
   const txt = ($('#mg')?.value || '').trim();
   if (!txt) { toast('Type a message first'); return; }
-  let th = S.threads.find(x => x.itemId === itemId && x.peerName === ownerName);
+  const myId = S.me.id;
+  if (ownerId === myId) { toast('This is your own listing'); return; }
   const it = S.items.find(i => i.id === itemId);
+  let th = S.threads.find(x => x.itemId === itemId && (x.participants || []).includes(myId) && (x.participants || []).includes(ownerId));
   if (!th) {
-    th = { id: 't-' + Date.now(), peerId: it.ownerId || 'u', peerName: ownerName, itemId, itemTitle: it.t, bookingId: null, unread: 0, msgs: [] };
+    th = {
+      id: 't-' + Date.now(),
+      participants: [myId, ownerId],
+      participantNames: { [myId]: S.me.name, [ownerId]: ownerName },
+      itemId,
+      itemTitle: it ? it.t : 'Listing',
+      bookingId: null,
+      unreadFor: { [myId]: 0, [ownerId]: 0 },
+      msgs: []
+    };
     S.threads.unshift(th);
   }
-  th.msgs.push({ from: 'me', text: txt, time: 'Just now' });
+  const timeStr = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+  th.msgs.push({ fromId: myId, fromName: S.me.name, text: txt, time: timeStr, ts: Date.now() });
+  if (!th.unreadFor) th.unreadFor = {};
+  th.unreadFor[ownerId] = (th.unreadFor[ownerId] || 0) + 1;
   T.msgItem = false;
   S.activeThread = th.id;
-  notif('Message sent to ' + ownerName, 'message');
+  notif(`New message from ${S.me.name} about "${th.itemTitle}"`, 'message', ownerId);
   toast('Message sent to ' + ownerName);
   save(); render(1);
 }
 
 function messagesPg() {
   if (!requireAuth('messages')) return '';
-  const active = S.threads.find(t => t.id === S.activeThread) || S.threads[0];
-  if (active && active.unread) { active.unread = 0; save(); }
+  const mine = myThreads();
+  const active = mine.find(t => t.id === S.activeThread) || mine[0];
+  if (active && threadUnread(active) > 0) {
+    active.unreadFor[S.me.id] = 0;
+    save();
+  }
+  const peerId = active ? active.participants.find(id => id !== S.me.id) : null;
+  const peerName = active ? ((active.participantNames && active.participantNames[peerId]) || 'Member') : '';
+  const peers = S.users.filter(u => u.id !== S.me.id && u.id !== 'admin' && !u.suspended);
+
   return `
-    <h2>Messages</h2>
-    <p class="mu mb">Communicate safely with lenders and renters without sharing personal phone numbers or home addresses.</p>
+    <div class="row sp mb">
+      <div>
+        <h2>Messages</h2>
+        <p class="mu">Private real-time chat between renters and lenders.</p>
+      </div>
+      <button class="btn s" onclick="T.newChat=!T.newChat;render(1)">${T.newChat ? 'Cancel' : '+ New Conversation'}</button>
+    </div>
+
+    ${T.newChat ? `
+      <div class="card mb">
+        <h3>Start a New Conversation</h3>
+        <div class="f" style="margin-top:10px">
+          <div><label for="nc-peer">Select Member</label>
+            <select id="nc-peer">
+              ${peers.map(u => `<option value="${esc(u.id)}">${esc(u.name)} (${esc(u.area || 'Chennai')})</option>`).join('')}
+            </select>
+          </div>
+          <div><label for="nc-item">About Listing (optional)</label>
+            <select id="nc-item">
+              <option value="">General Inquiry</option>
+              ${S.items.filter(i => i.live && i.ok).map(i => `<option value="${i.id}">${esc(i.t)} (${fmt(i.p)}/day)</option>`).join('')}
+            </select>
+          </div>
+        </div>
+        <div class="row" style="margin-top:12px">
+          <input id="nc-msg" style="flex:1" maxlength="240" placeholder="Type your first message..." onkeydown="if(event.key==='Enter')startNewChat()">
+          <button class="btn s" onclick="startNewChat()">Start Chat</button>
+        </div>
+      </div>` : ''}
+
     <div class="card msg-wrap">
       <div class="msg-list">
-        ${S.threads.map(th => `
-          <button class="msg-thread ${active && th.id === active.id ? 'on' : ''}" onclick="S.activeThread='${th.id}';render(1)">
-            <div class="row sp"><b>${esc(th.peerName)}</b>${th.unread ? `<span class="pill w" style="font-size:11px">${th.unread}</span>` : ''}</div>
-            <div class="mu" style="font-size:12px">${esc(th.itemTitle)}</div>
-          </button>`).join('') || '<p class="mu">No conversations yet.</p>'}
+        ${mine.map(th => {
+          const pid = th.participants.find(id => id !== S.me.id);
+          const pName = (th.participantNames && th.participantNames[pid]) || 'Member';
+          const uCount = threadUnread(th);
+          return `
+            <button class="msg-thread ${active && th.id === active.id ? 'on' : ''}" onclick="S.activeThread='${th.id}';render(1)">
+              <div class="row sp"><b>${esc(pName)}</b>${uCount ? `<span class="pill w" style="font-size:11px">${uCount}</span>` : ''}</div>
+              <div class="mu" style="font-size:12px">${esc(th.itemTitle)}</div>
+            </button>`;
+        }).join('') || `
+          <div style="padding:12px">
+            <p class="mu mb">No conversations yet.</p>
+            <button class="btn s w" onclick="T.newChat=true;render(1)">+ Start Conversation</button>
+          </div>`}
       </div>
       <div class="msg-chat">
         ${active ? `
           <div>
             <div class="row sp" style="padding-bottom:10px;border-bottom:1px solid var(--line)">
-              <div><b>${esc(active.peerName)}</b> <span class="mu">· ${esc(active.itemTitle)}</span></div>
-              ${active.bookingId ? `<span class="pill">${active.bookingId}</span>` : ''}
+              <div><b>${esc(peerName)}</b> <span class="mu">· ${esc(active.itemTitle)}</span></div>
+              ${active.bookingId ? `<span class="pill">${esc(active.bookingId)}</span>` : ''}
             </div>
             <div class="msg-history">
-              ${active.msgs.map(m => `<div class="bubble ${m.from === 'me' ? 'me' : 'them'}"><div>${esc(m.text)}</div><div style="font-size:10.5px;opacity:.7;margin-top:3px">${esc(m.time)}</div></div>`).join('')}
+              ${active.msgs.map(m => `<div class="bubble ${m.fromId === S.me.id ? 'me' : 'them'}"><div>${esc(m.text)}</div><div style="font-size:10.5px;opacity:.7;margin-top:3px">${esc(m.time)}</div></div>`).join('')}
             </div>
           </div>
           <div class="row" style="margin-top:10px;border-top:1px solid var(--line);padding-top:10px">
-            <input id="chat-in" style="flex:1" placeholder="Write a message..." onkeydown="if(event.key==='Enter')sendThreadMsg('${active.id}')">
+            <input id="chat-in" style="flex:1" placeholder="Write a message to ${esc(peerName)}..." onkeydown="if(event.key==='Enter')sendThreadMsg('${active.id}')">
             <button class="btn s" onclick="sendThreadMsg('${active.id}')">Send</button>
-          </div>` : '<p class="mu">Select a conversation to view messages.</p>'}
+          </div>` : '<p class="mu" style="padding:20px">Click <b>+ New Conversation</b> above, or message a lender from any outfit listing.</p>'}
       </div>
     </div>`;
+}
+
+function startNewChat() {
+  const peerId = $('#nc-peer')?.value;
+  const itemId = +$('#nc-item')?.value || 0;
+  const txt = ($('#nc-msg')?.value || '').trim();
+  if (!peerId) return;
+  if (!txt) { toast('Please type a message to start the conversation'); return; }
+  const peer = S.users.find(u => u.id === peerId);
+  const it = itemId ? S.items.find(i => i.id === itemId) : null;
+  const myId = S.me.id;
+  let th = S.threads.find(x => (x.participants || []).includes(myId) && (x.participants || []).includes(peerId) && (x.itemId || 0) === itemId);
+  if (!th) {
+    th = {
+      id: 't-' + Date.now(),
+      participants: [myId, peerId],
+      participantNames: { [myId]: S.me.name, [peerId]: peer ? peer.name : 'Member' },
+      itemId,
+      itemTitle: it ? it.t : 'General Inquiry',
+      bookingId: null,
+      unreadFor: { [myId]: 0, [peerId]: 0 },
+      msgs: []
+    };
+    S.threads.unshift(th);
+  }
+  const timeStr = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+  th.msgs.push({ fromId: myId, fromName: S.me.name, text: txt, time: timeStr, ts: Date.now() });
+  th.unreadFor[peerId] = (th.unreadFor[peerId] || 0) + 1;
+  T.newChat = false;
+  S.activeThread = th.id;
+  notif(`New message from ${S.me.name}: "${txt.slice(0, 40)}"`, 'message', peerId);
+  toast('Conversation started with ' + (peer ? peer.name : 'Member'));
+  save(); render(1);
 }
 
 function sendThreadMsg(tid) {
@@ -465,27 +606,35 @@ function sendThreadMsg(tid) {
   if (!txt) return;
   const th = S.threads.find(x => x.id === tid);
   if (!th) return;
-  th.msgs.push({ from: 'me', text: txt, time: 'Just now' });
+  const peerId = th.participants.find(id => id !== S.me.id);
+  const timeStr = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+  th.msgs.push({ fromId: S.me.id, fromName: S.me.name, text: txt, time: timeStr, ts: Date.now() });
+  if (!th.unreadFor) th.unreadFor = {};
+  if (peerId) {
+    th.unreadFor[peerId] = (th.unreadFor[peerId] || 0) + 1;
+    notif(`New message from ${S.me.name} about "${th.itemTitle}"`, 'message', peerId);
+  }
   save(); render(1);
 }
 
-// Notifications Center
+// Notifications Center (Per-User)
 function notificationsPg() {
   if (!requireAuth('notifications')) return '';
+  const list = myNotifs();
   return `
     <div class="row sp mb">
-      <div><h2>Notifications & Reminders</h2><p class="mu">Booking updates, pickup/return reminders, and messages.</p></div>
-      <button class="btn o s" onclick="S.notifs.forEach(n=>n.read=true);save();render(1)">Mark All Read</button>
+      <div><h2>Notifications &amp; Reminders</h2><p class="mu">Updates for ${esc(S.me.name)}.</p></div>
+      ${list.length ? `<button class="btn o s" onclick="myNotifs().forEach(n=>n.read=true);save();render(1)">Mark All Read</button>` : ''}
     </div>
     <div class="card">
-      ${S.notifs.length ? S.notifs.map(n => `
+      ${list.length ? list.map(n => `
         <div class="row sp" style="padding:12px 0;border-bottom:1px solid var(--line);opacity:${n.read ? 0.65 : 1}">
           <div>
             ${!n.read ? '<span class="pill" style="margin-right:8px;font-size:11px">New</span>' : ''}
             <span>${esc(n.m)}</span>
           </div>
           <span class="mu">${esc(n.t)}</span>
-        </div>`).join('') : '<p class="mu">No notifications right now.</p>'}
+        </div>`).join('') : '<p class="mu">No notifications for you right now.</p>'}
     </div>`;
 }
 

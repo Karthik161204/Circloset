@@ -13,7 +13,7 @@ const empty = (title = 'Nothing matching yet.', sub = 'Try adjusting your filter
 
 function card(it, sc = null) {
   const st = itemStatus(it, S.q.start, addd(S.q.start, S.q.days - 1));
-  const fv = S.favs.includes(it.id);
+  const fv = myFavs().includes(it.id);
   const o = ownerInfo(it);
   const availCls = st === t('available') ? '' : 'w';
   return `
@@ -35,7 +35,11 @@ function card(it, sc = null) {
             <span><b style="font-size:16px">${fmt(it.p)}</b> <span class="mu">/ day</span></span>
             <span class="mu">${stars(o.rating)} (${it.n})</span>
           </div>
-          <div class="row sp mu" style="margin-top:6px;font-size:12.5px">
+          <div class="row sp mu" style="margin-top:4px;font-size:12px">
+            <span>Lender: <b style="color:var(--ink)">${esc(o.n)}</b></span>
+            ${S.user && (it.ownerId === S.me.id || it.o === S.me.name) ? '<span class="pill gold" style="padding:1px 7px;font-size:11px">Your Listing</span>' : ''}
+          </div>
+          <div class="row sp mu" style="margin-top:4px;font-size:12.5px">
             <span class="row" style="gap:4px">${ic('pin', 'ic" style="width:13px;height:13px')} ${esc(it.area)} · ~${dist(it)} km</span>
             ${o.v ? '<span class="pill" style="padding:2px 7px;font-size:11px">✓ Verified</span>' : ''}
           </div>

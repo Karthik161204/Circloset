@@ -132,7 +132,13 @@ function replyReview(id) {
   const txt = ($('#rep-' + id)?.value || '').trim();
   if (!txt) return;
   const r = S.reviews.find(x => x.id === id);
-  if (r) { r.reply = txt; save(); toast('Reply posted'); render(1); }
+  if (r) {
+    r.reply = txt;
+    if (r.byId && r.byId !== S.me.id) {
+      notif(`${S.me.name} replied to your review on "${r.itemTitle}"`, 'review', r.byId);
+    }
+    save(); toast('Reply posted'); render(1);
+  }
 }
 function simReq(id) {
   const it = S.items.find(i => i.id === id);
@@ -288,10 +294,11 @@ function submitReport(targetType, targetId, targetLabel) {
   const ev = $('#rep-ev')?.files[0];
   S.reports.unshift({
     id: Date.now(), type, b: targetType + ' #' + targetId, item: targetLabel,
-    by: S.user ? S.me.name : 'Guest User', note: note + (ev ? ` (photo: ${ev.name})` : ''),
+    by: S.user ? S.me.name : 'Guest User', byId: S.user ? S.me.id : null,
+    note: note + (ev ? ` (photo: ${ev.name})` : ''),
     amt: 0, dep: 0, st: 'Open', resolutionNote: '', date: iso(0)
   });
-  notif(`Report submitted for ${targetLabel}`, 'report');
+  notif(`New ${type} report for "${targetLabel}"`, 'report', 'admin');
   closeModal(); save(); toast('Report submitted to CIRCLOSET Admin');
 }
 function reportReview(revId) {
@@ -317,6 +324,7 @@ function admin() {
 
   const tabs = [
     ['overview', 'Overview'],
+    ['monitor', 'Renting & Lending Monitor'],
     ['users', `Users (${totalUsers})`],
     ['listings', `Listings (${S.items.length})`],
     ['bookings', `Bookings (${totalBookings})`],
@@ -327,20 +335,99 @@ function admin() {
 
   let body = '';
   if (tab === 'overview') {
+    const ongoing = S.bookings.filter(b => ['Requested', 'Accepted', 'Ready for Pickup', 'Picked Up', 'Active', 'Return Pending'].includes(b.status));
     body = `
       <div class="g4 mb">
         <div class="card"><span class="mu">Registered Users</span><div class="big">${totalUsers}</div><div class="mu">${renters} renters · ${lenders} lenders</div></div>
         <div class="card"><span class="mu">Active Listings</span><div class="big">${activeItems}</div></div>
-        <div class="card"><span class="mu">Total Bookings</span><div class="big">${totalBookings}</div><div class="mu">${completedBookings} returned · ${cancelledBookings} cancelled</div></div>
+        <div class="card"><span class="mu">Ongoing Rentals</span><div class="big">${ongoing.length}</div><div class="mu">${completedBookings} returned · ${cancelledBookings} cancelled</div></div>
         <div class="card"><span class="mu">Open Reports</span><div class="big" style="color:var(--warn)">${openReports}</div></div>
         <div class="card"><span class="mu">Platform Fees (Demo)</span><div class="big">${fmt(rev)}</div></div>
         <div class="card"><span class="mu">Est. Reuses</span><div class="big">${m.n.toLocaleString('en-IN')}</div></div>
       </div>
       <div class="card tab">
-        <h3>Recent Platform Activity</h3>
+        <div class="row sp mb">
+          <h3>Live Renting &amp; Lending Activity</h3>
+          <button class="btn o s" onclick="S.adminTab='monitor';render(1)">Open Full Monitor →</button>
+        </div>
         <table>
-          <tr><th>Booking</th><th>Item</th><th>Renter</th><th>Status</th><th>Total</th></tr>
-          ${S.bookings.slice(0, 8).map(b => `<tr><td>${b.id}</td><td>${esc(S.items.find(i => i.id === b.item)?.t || '—')}</td><td>${esc(b.renter)}</td><td><span class="pill">${esc(b.status)}</span></td><td>${fmt(b.total)}</td></tr>`).join('')}
+          <tr><th>Booking</th><th>Renter</th><th>Item</th><th>Lender</th><th>Status</th><th>Total</th></tr>
+          ${S.bookings.slice(0, 8).map(b => {
+            const it = S.items.find(i => i.id === b.item);
+            return `<tr><td>${b.id}</td><td>${esc(b.renter)}</td><td>${esc(it?.t || '—')}</td><td>${esc(it ? ownerInfo(it).n : '—')}</td><td><span class="pill">${esc(b.status)}</span></td><td>${fmt(b.total)}</td></tr>`;
+          }).join('')}
+        </table>
+      </div>`;
+  } else if (tab === 'monitor') {
+    const mq = (T.admMonQ || '').toLowerCase();
+    const mst = T.admMonSt || '';
+    const monRows = S.bookings.filter(b => {
+      const it = S.items.find(i => i.id === b.item);
+      const lName = it ? ownerInfo(it).n : '';
+      const matchQ = !mq || (b.id + ' ' + b.renter + ' ' + lName + ' ' + (it?.t || '')).toLowerCase().includes(mq);
+      const matchSt = !mst || b.status === mst;
+      return matchQ && matchSt;
+    });
+    const lenderNames = [...new Set(S.items.filter(i => i.live).map(i => ownerInfo(i).n))];
+    const lenderStats = lenderNames.map(name => {
+      const lItems = S.items.filter(i => i.live && ownerInfo(i).n === name);
+      const lBookings = S.bookings.filter(b => lItems.some(i => i.id === b.item));
+      const activeCnt = lBookings.filter(b => ['Requested', 'Accepted', 'Ready for Pickup', 'Picked Up', 'Active', 'Return Pending'].includes(b.status)).length;
+      const doneCnt = lBookings.filter(b => b.status === 'Returned').length;
+      const earned = lBookings.filter(b => b.status === 'Returned').reduce((a, b) => a + b.rent, 0);
+      const isManual = S.users.some(u => u.name === name && u.id.startsWith('u-'));
+      return { name, area: lItems[0]?.area || 'Chennai', items: lItems.length, activeCnt, doneCnt, earned, isManual };
+    });
+
+    body = `
+      <div class="card mb">
+        <div class="row sp mb">
+          <div>
+            <h3>Live Renting &amp; Lending Monitor</h3>
+            <p class="mu">Tracks all active requests, ongoing rentals, and lender wardrobe activity in real time.</p>
+          </div>
+          <div class="row">
+            <input style="width:220px" placeholder="Search renter, lender, item..." value="${esc(T.admMonQ || '')}" oninput="T.admMonQ=this.value;render(1)">
+            <select style="width:170px" onchange="T.admMonSt=this.value;render(1)">
+              <option value="">All Statuses</option>
+              ${ALL_BOOKING_STATUSES.map(st => `<option ${mst === st ? 'selected' : ''}>${st}</option>`).join('')}
+            </select>
+          </div>
+        </div>
+        <div class="tab">
+          <table>
+            <tr><th>ID</th><th>Renter</th><th>Garment</th><th>Lender</th><th>Period</th><th>Status</th><th>Deposit</th><th>Total</th></tr>
+            ${monRows.map(b => {
+              const it = S.items.find(i => i.id === b.item);
+              const lName = it ? ownerInfo(it).n : '—';
+              return `<tr>
+                <td><b>${b.id}</b></td>
+                <td>${esc(b.renter)}</td>
+                <td>${esc(it?.t || '—')}</td>
+                <td>${esc(lName)}</td>
+                <td>${df(b.start)} – ${df(b.end)}</td>
+                <td><span class="pill ${['Rejected', 'Cancelled'].includes(b.status) ? 'w' : ''}">${esc(b.status)}</span></td>
+                <td>${fmt(b.dep)}</td>
+                <td><b>${fmt(b.total)}</b></td>
+              </tr>`;
+            }).join('') || '<tr><td colspan="8" class="mu">No matching transactions.</td></tr>'}
+          </table>
+        </div>
+      </div>
+
+      <div class="card tab">
+        <h3>Active Lenders Overview (${lenderStats.length} Lenders)</h3>
+        <table>
+          <tr><th>Lender</th><th>Account Type</th><th>Locality</th><th>Listings</th><th>Ongoing</th><th>Completed</th><th>Earned</th></tr>
+          ${lenderStats.map(l => `<tr>
+            <td><b>${esc(l.name)}</b></td>
+            <td><span class="pill ${l.isManual ? '' : 'c'}">${l.isManual ? 'Registered User' : 'Seeded / Demo'}</span></td>
+            <td>${esc(l.area)}</td>
+            <td>${l.items}</td>
+            <td>${l.activeCnt}</td>
+            <td>${l.doneCnt}</td>
+            <td><b>${fmt(l.earned)}</b></td>
+          </tr>`).join('')}
         </table>
       </div>`;
   } else if (tab === 'users') {
