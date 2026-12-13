@@ -1,0 +1,7 @@
+{
+  "name": "circloset",
+  "version": "1.0.0",
+  "description": "CIRCLOSET - hyperlocal clothing sharing and rental network. Wear More. Buy Less.",
+  "scripts": { "start": "node server.js" },
+  "license": "MIT"
+}
